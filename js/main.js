@@ -28,6 +28,10 @@ const T = {
   intro: 0, metrics: 120, dip: 300, inc: 300, hatch: 750, flash: 950, alive: 1000, line: 1250, end: 1800,
 };
 const TOTAL = T.end;
+// end credits roll after the story, before the information part (vh of scrolling)
+const CREDITS = 360;
+const CR_IN = TOTAL + 80; // the screen darkens…
+const CR_ROLL = TOTAL + 100; // …and the names roll up
 const CHAPTERS = [
   { at: 0, name: 'Чудо' },
   { at: 120, name: 'Климат' },
@@ -86,11 +90,13 @@ renderer.debug.checkShaderErrors = new URLSearchParams(location.search).has('deb
 /* Quality tiers: weaker phones get a lighter version of the same story */
 /* ------------------------------------------------------------------ */
 const QUALITY = {
+  // computers with a real graphics card: denser down, sharper picture, finer shadows
+  ultra: { dpr: 2, samples: 4, bloom: true, shadows: true, shadowSize: 4096, fur: 1.35, dust: true, grain: true },
   high: { dpr: isTouch ? 1.3 : 1.75, samples: isTouch ? 2 : 4, bloom: true, shadows: true, shadowSize: 2048, fur: 1, dust: true, grain: true },
   mid: { dpr: isTouch ? 1.15 : 1.3, samples: isTouch ? 2 : 4, bloom: true, shadows: true, shadowSize: 1024, fur: 0.67, dust: true, grain: true },
   low: { dpr: 1, samples: 2, bloom: false, shadows: false, shadowSize: 512, fur: 0.42, dust: false, grain: false },
 };
-const TIERS = ['high', 'mid', 'low'];
+const TIERS = ['ultra', 'high', 'mid', 'low'];
 function detectTier() {
   const forced = new URLSearchParams(location.search).get('q');
   if (QUALITY[forced]) return forced;
@@ -110,6 +116,8 @@ function detectTier() {
   const goodIgpu = /Iris|Intel\(R\) Arc\(TM\) Graphics|Radeon\(TM\) Graphics|Radeon Vega|Radeon\(TM\) (R\d|Vega)|AMD Radeon Graphics/i.test(gpu);
   if (weakGpu || basicIgpu || mem <= 2 || cores <= 2) return 'low';
   if (goodIgpu) return 'mid';
+  // discrete NVIDIA / AMD cards and Apple M-series Macs
+  if (!isTouch && cores >= 6 && /NVIDIA|GeForce|RTX|Quadro|Radeon\(TM\) RX|Radeon RX|Radeon Pro|Apple M\d|Apple GPU/i.test(gpu)) return 'ultra';
   if (isTouch && cores >= 8 && (navigator.deviceMemory || 0) >= 6) return 'high'; // flagship phones
   if (isTouch || mem <= 4 || cores <= 4) return 'mid';
   return 'high';
@@ -577,7 +585,7 @@ if (soundOn()) {
 /* Scroll                                                              */
 /* ------------------------------------------------------------------ */
 const track = $('#track');
-track.style.height = `${TOTAL + 100}vh`;
+track.style.height = `${TOTAL + 100 + CREDITS}vh`;
 let vh = Math.max(1, innerHeight / 100);
 let tCur = 0;
 const scrollT = () => window.scrollY / vh;
@@ -591,7 +599,7 @@ CHAPTERS.forEach((c, i) => {
   b.innerHTML = `<span>${say(c.name)}</span>`;
   b.setAttribute('aria-label', say(c.name));
   b.addEventListener('click', () => {
-    const at = i === CHAPTERS.length - 1 ? TOTAL + 100 : c.at + (i === 0 ? 0 : 30);
+    const at = i === CHAPTERS.length - 1 ? TOTAL + 100 + CREDITS : c.at + (i === 0 ? 0 : 30);
     window.scrollTo({ top: at * vh, behavior: 'smooth' });
   });
   rail.appendChild(b);
@@ -844,7 +852,7 @@ function update(t, time, dt) {
     const p = range(t, b.r[0], b.r[1]);
     b.el.style.setProperty('--slide', `${lerp(innerWidth * 0.18, innerWidth * 0.82 - b.w, p).toFixed(1)}px`);
   }
-  document.body.classList.toggle('light', t > T.line + 50 && aboutTop > 64);
+  document.body.classList.toggle('light', t > T.line + 50 && t < CR_IN + 14 && aboutTop > 64); // the credits are dark again
   headerEl.classList.toggle('solid', aboutTop <= 64);
   msgrEl.classList.toggle('show', t > 310 && aboutTop > innerHeight * 0.6); // after the climate scene, whose title sits at the bottom
 
@@ -1451,6 +1459,12 @@ function lowerQuality() {
   resize();
   bloom.enabled = Q.bloom;
   for (const rtx of [composer.renderTarget1, composer.renderTarget2]) { rtx.samples = Q.samples; rtx.dispose(); }
+  if (Q.shadows && key.shadow.mapSize.x !== Q.shadowSize) {
+    // ultra → high: a smaller shadow map
+    key.shadow.map?.dispose();
+    key.shadow.map = null;
+    key.shadow.mapSize.set(Q.shadowSize, Q.shadowSize);
+  }
   if (!Q.shadows) {
     // switching shadows off would rebuild every shader; refresh them rarely instead
     renderer.shadowMap.autoUpdate = false;
@@ -1497,7 +1511,8 @@ function frame() {
   tCur = reduceMotion ? target : tCur + (target - tCur) * (1 - Math.exp(-dt * 7));
   if (Math.abs(target - tCur) < 0.01) tCur = target;
   window.__t = tCur;
-  const hidden = tCur > TOTAL + 100.5;
+  const hidden = tCur > CR_IN + 32;
+  updateCredits(tCur);
   if (!hidden || first) {
     try {
       const p0 = performance.now();
@@ -1773,20 +1788,47 @@ orderForm.addEventListener('submit', async (e) => {
 });
 $('#toTop').addEventListener('click', () => window.scrollTo({ top: 0, behavior: 'smooth' }));
 // "straight to the order": jump without flying through every scene
+/* end credits: fade to dark, the names roll up, the logo and the order button stop in the middle */
+const creditsEl = $('#credits');
+const creditsRoll = $('#creditsRoll');
+const creditsEnd = $('#creditsEnd');
+let creditsH = 0, creditsEndY = 0, lastCreditsKey = '';
+function measureCredits() {
+  creditsH = creditsRoll.offsetHeight;
+  creditsEndY = creditsEnd.offsetTop + creditsEnd.offsetHeight / 2;
+}
+addEventListener('resize', () => { creditsH = 0; });
+function updateCredits(t) {
+  const o = sr(t, CR_IN, CR_IN + 28); // the information part then slides over it
+  const key = o.toFixed(3) + '|' + (o > 0 ? t.toFixed(1) : '');
+  if (key === lastCreditsKey) return;
+  lastCreditsKey = key;
+  creditsEl.style.opacity = o.toFixed(3);
+  creditsEl.style.visibility = o > 0.002 ? 'visible' : 'hidden';
+  creditsEl.classList.toggle('live', o > 0.5);
+  if (o <= 0.002) return;
+  if (!creditsH) measureCredits();
+  // from just below the screen until the logo block sits in the middle
+  // the information part starts to cover the screen at TOTAL + CREDITS: the roll ends a little before
+  const p = range(t, CR_ROLL - 10, TOTAL + CREDITS - 45);
+  const y = lerp(innerHeight * 0.9, innerHeight / 2 - creditsEndY, p);
+  creditsRoll.style.transform = `translate3d(0, ${y.toFixed(1)}px, 0)`;
+}
+
 /* film mode: the story plays itself, slower at the key moments */
 let filmOn = false;
 const filmBar = $('#filmBar');
 const filmProgress = $('#filmProgress');
-const filmSpeed = (t) => kf(t, [[0, 26], [120, 26], [140, 34], [290, 34], [310, 34], [450, 38], [480, 28], [740, 28], [760, 16], [990, 16], [1010, 14], [1240, 14], [1260, 32], [1800, 32], [1820, 50]]); // vh per second
+const filmSpeed = (t) => kf(t, [[0, 26], [120, 26], [140, 34], [290, 34], [310, 34], [450, 38], [480, 28], [740, 28], [760, 16], [990, 16], [1010, 14], [1240, 14], [1260, 32], [1800, 32], [1820, 24], [1800 + 100 + 360, 24]]); // vh per second (the credits roll gently)
 function playFilm(dt) {
   const t = scrollT();
-  if (t >= TOTAL + 99) return stopFilm();
+  if (t >= TOTAL + 99 + CREDITS) return stopFilm();
   window.scrollBy(0, filmSpeed(t) * vh * dt);
-  filmProgress.style.transform = `scaleX(${clamp(t / (TOTAL + 100))})`;
+  filmProgress.style.transform = `scaleX(${clamp(t / (TOTAL + 100 + CREDITS))})`;
 }
 function startFilm() {
   const audio = unlockAudio();
-  if (scrollT() > TOTAL + 50) window.scrollTo({ top: 0, behavior: 'instant' });
+  if (scrollT() > TOTAL + 50 + CREDITS) window.scrollTo({ top: 0, behavior: 'instant' });
   filmOn = true;
   document.body.classList.add('filming');
   filmBar.classList.add('show');

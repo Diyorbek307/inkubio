@@ -3,7 +3,7 @@ import { std } from './mat.js';
 import { createChick, createPose } from './chick.js';
 import { range, kf, easeIn, easeOut, lerp, bump, rng } from './util.js';
 import { drawLogo } from './logo.js';
-import { createTruck, createForklift } from './truck.js';
+import { createTruck, createForklift, HI } from './truck.js';
 const L = (s) => (window.I18N ? window.I18N.t(s) : s); // texts painted on the model, in the page language
 
 /*
@@ -42,10 +42,12 @@ function stripeTexture() {
   return t;
 }
 
-const canvasTex = (w, h, draw, { srgb = true, rx = 1, ry = 1 } = {}) => {
+const canvasTex = (w, h, draw, { srgb = true, rx = 1, ry = 1, scale = 1 } = {}) => {
   const c = document.createElement('canvas');
-  c.width = w; c.height = h;
-  draw(c.getContext('2d'), w, h);
+  c.width = Math.round(w * scale); c.height = Math.round(h * scale);
+  const x = c.getContext('2d');
+  x.scale(scale, scale);
+  draw(x, w, h);
   const t = new THREE.CanvasTexture(c);
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
   t.repeat.set(rx, ry);
@@ -181,7 +183,7 @@ function cartonTexture() {
     x.strokeStyle = '#2f1f12';
     x.lineWidth = 3;
     for (const ax of [30, 46]) { x.beginPath(); x.moveTo(ax, 232); x.lineTo(ax, 190); x.moveTo(ax - 6, 199); x.lineTo(ax, 190); x.lineTo(ax + 6, 199); x.stroke(); }
-  });
+  }, { scale: HI });
 }
 function cartonTopTexture() {
   return canvasTex(256, 256, (x, W, H) => {
@@ -453,7 +455,7 @@ function cardboardTexture(label = true) {
       }
       x.strokeRect(438, 150, 54, 84);
     }
-  }, { rx: 1, ry: 1 });
+  }, { rx: 1, ry: 1, scale: HI });
   t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping;
   return t;
 }

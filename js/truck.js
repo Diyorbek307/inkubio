@@ -34,13 +34,16 @@ function shrink(w, h, r) {
   return s;
 }
 
-const tex = (w, h, draw, srgb = true) => {
+export const HI = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches ? 1.5 : 2;
+const tex = (w, h, draw, srgb = true, scale = 1) => {
   const c = document.createElement('canvas');
-  c.width = w; c.height = h;
-  draw(c.getContext('2d'), w, h);
+  c.width = Math.round(w * scale); c.height = Math.round(h * scale);
+  const x = c.getContext('2d');
+  x.scale(scale, scale);
+  draw(x, w, h);
   const t = new THREE.CanvasTexture(c);
   if (srgb) t.colorSpace = THREE.SRGBColorSpace;
-  t.anisotropy = 8;
+  t.anisotropy = 16;
   return t;
 };
 
@@ -89,7 +92,7 @@ function liveryTexture() {
     x.fillStyle = '#1d5c2f';
     x.font = '800 74px Manrope, sans-serif';
     x.fillText('❄ 28–32 °C', 160, 172, 440);
-  });
+  }, true, HI);
 }
 
 // cab door, window frame and badge on the cab side (green paint)
@@ -112,9 +115,22 @@ function cabSideTexture() {
     x.strokeRect(W * 0.3, H * 0.06, W * 0.62, H * 0.86);
     // handle
     x.fillStyle = '#c9d0d6';
-    x.fillRect(W * 0.36, H * 0.5, W * 0.12, H * 0.03);
-    drawLogo(x, W * 0.55, H * 0.5, 82);
-  });
+    x.fillRect(W * 0.34, H * 0.47, W * 0.1, H * 0.025);
+    // logo with a cream outline so it reads on the green paint, and the name under it
+    x.save();
+    x.shadowColor = 'rgba(0,0,0,0.35)';
+    x.shadowBlur = 6;
+    x.fillStyle = '#fbf1d8';
+    x.beginPath();
+    x.ellipse(W * 0.66, H * 0.3, 52, 64, 0, 0, Math.PI * 2);
+    x.fill();
+    x.restore();
+    drawLogo(x, W * 0.66 - 44, H * 0.3 - 56, 112);
+    x.fillStyle = '#fbf1d8';
+    x.font = '800 40px Unbounded, Manrope, sans-serif';
+    x.textAlign = 'center';
+    x.fillText('INKUBIO', W * 0.66, H * 0.3 + 104, W * 0.5);
+  }, true, HI);
 }
 
 // grille: dark with horizontal chrome slats and the logo
@@ -240,7 +256,7 @@ export function createTruck({ x0, x1, y0, y1, z, width }) {
   const len = x1 - x0, h = y1 - y0, hw = width / 2, xm = (x0 + x1) / 2, ym = (y0 + y1) / 2;
 
   /* ---------- insulated box (open at the back for loading) ---------- */
-  const liv = new THREE.MeshPhysicalMaterial({ map: liveryTexture(), roughness: 0.3, clearcoat: 0.8, clearcoatRoughness: 0.15 });
+  const liv = new THREE.MeshPhysicalMaterial({ map: liveryTexture(), roughness: 0.42, clearcoat: 0.35, clearcoatRoughness: 0.3, envMapIntensity: 0.45 });
   add(BOX(len, h, 0.08), liv, xm, ym, z + hw);
   add(BOX(len, h, 0.08), paintWhite, xm, ym, z - hw);
   add(BOX(len, 0.08, width), paintWhite, xm, y1, z);
@@ -285,7 +301,7 @@ export function createTruck({ x0, x1, y0, y1, z, width }) {
   const cw = width - 0.1, cxm = (cx0 + cx1) / 2, cym = (cy0 + cy1) / 2;
   add(roundBox(cx1 - cx0, cy1 - cy0, cw, 0.2), green, cxm, cym, z);
   // painted cab sides with door, handle and badge
-  const cabSide = new THREE.MeshPhysicalMaterial({ map: cabSideTexture(), roughness: 0.3, metalness: 0.35, clearcoat: 1, clearcoatRoughness: 0.08 });
+  const cabSide = new THREE.MeshPhysicalMaterial({ map: cabSideTexture(), roughness: 0.34, metalness: 0.25, clearcoat: 0.7, clearcoatRoughness: 0.12, envMapIntensity: 0.6 });
   for (const s of [-1, 1]) {
     const p = add(new THREE.PlaneGeometry(cx1 - cx0 - 0.4, cy1 - cy0 - 0.3), cabSide, cxm, cym - 0.05, z + s * (cw / 2 + 0.002), truck, false);
     if (s < 0) p.rotation.y = Math.PI;
